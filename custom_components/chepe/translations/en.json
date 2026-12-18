@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Chepe",
+        "description": "Paste the pairing code from your Chepe Desk. It starts with chepe1: and works once, for 15 minutes.",
+        "data": { "code": "Pairing code" }
+      },
+      "locks": {
+        "title": "Choose your locks",
+        "description": "Tick the locks Chepe may set door codes on. It cannot lock, unlock or touch anything else.",
+        "data": { "locks": "Locks" }
+      },
+      "reauth_confirm": {
+        "title": "Connect to Chepe again",
+        "description": "Chepe no longer knows this Home Assistant. Press Connect your Home Assistant on your Desk and paste the new pairing code.",
+        "data": { "code": "Pairing code" }
+      }
+    },
+    "error": {
+      "invalid_code": "That is not a Chepe pairing code. Copy the whole code from the Desk.",
+      "no_locks": "Tick at least one lock."
+    },
+    "abort": {
+      "already_configured": "This Home Assistant is already connected to that Chepe link.",
+      "reauth_successful": "Connected again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Locks Chepe may use",
+        "data": { "locks": "Locks" }
+      }
+    },
+    "error": { "no_locks": "Tick at least one lock." }
+  }
+}

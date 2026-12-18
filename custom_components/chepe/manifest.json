@@ -1,0 +1,13 @@
+{
+  "domain": "chepe",
+  "name": "Chepe",
+  "codeowners": ["@Juan-de-Costa-Rica"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/Juan-de-Costa-Rica/chepe-homeassistant",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/Juan-de-Costa-Rica/chepe-homeassistant/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}
