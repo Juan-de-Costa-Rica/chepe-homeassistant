@@ -37,6 +37,9 @@ code (`custom_components/chepe/allow.py`):
 - Delete a code from a ticked lock.
 - List the devices you ticked to be read, and read the state of each one (its picture and stream tokens left out).
 
+When a ticked lock or a device you ticked to be read changes, the integration sends its new state to the box at once,
+the same answer as the read above, so the box need not ask every few seconds. Nothing else is sent.
+
 Only locks and devices you ticked. Anything else is refused. A device ticked to be read is never changed: no request
 calls a service on it. A code request runs only in the lock's own integration (for example `schlage`) and only a
 service whose name contains `code`. So `lock.unlock` and every other device are out of reach.

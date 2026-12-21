@@ -5,7 +5,7 @@ DOMAIN = "chepe"
 
 #: This build's version; keep equal to `manifest.json`. Sent in `hello`, so the box
 #: knows what an integration that stays installed for months can do.
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 #: Config entry data: the link's https address, from the pairing code.
 CONF_ADDRESS = "address"

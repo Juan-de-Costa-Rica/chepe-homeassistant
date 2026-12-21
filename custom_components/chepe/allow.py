@@ -90,6 +90,10 @@ class Handler:
     #: here and in `__call__` together; the box asks a house only for listed ops.
     OPS = ("config", "entities", "device_id", "state", "battery", "get_codes", "add_code", "delete_code", "readable")
 
+    #: The lines this build sends on its own, listed in `hello` as `pushes`: `state`
+    #: when a shared entity changes (see `pushed`). A box that sees it stops polling.
+    PUSHES = ("state",)
+
     def __init__(
         self, env: Env, ticked: Callable[[], Iterable[str]], reads: Callable[[], Iterable[str]] = lambda: ()
     ) -> None:
@@ -132,6 +136,29 @@ class Handler:
             data = {"entity_id": entity, "name": _text(msg.get("name"))}
             return await self._service(msg, entity, data, False)
         raise CallError("not allowed")
+
+    def pushed(self, entity: Any) -> dict | None:
+        """The body of the `state` line to push when `entity` changed, or None to push nothing.
+
+        It is what the `state` op answers for that entity, under the same allow
+        rule: a ticked lock, or a device ticked to be read (its picture and stream
+        tokens left out). Any other entity, or one HA no longer knows, gives None.
+
+        >>> class E:
+        ...     def state(self, e): return {"entity_id": e, "state": "off", "attributes": {}}
+        >>> Handler(E(), lambda: set(), lambda: {"climate.ac"}).pushed("climate.ac")["state"]
+        'off'
+        >>> Handler(E(), lambda: set(), lambda: set()).pushed("climate.ac") is None
+        True
+        """
+        if self._is_read(entity):
+            try:
+                return self._read_state(entity)
+            except CallError:
+                return None
+        if isinstance(entity, str) and _ENTITY_RE.match(entity) and entity in set(self._ticked()):
+            return self._env.state(entity)
+        return None
 
     def _is_read(self, entity: Any) -> bool:
         """True for a device ticked to be read that is not also a ticked lock."""

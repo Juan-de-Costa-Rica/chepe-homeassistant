@@ -5,7 +5,8 @@ integration dials out to the box and keeps one connection open (`link.py`). The
 box then asks it, over that connection, for the operations of
 `modules/device-homeassistant/LINK.md` §3a. `allow.py` decides what is allowed:
 only the locks the client ticked, only their own integration's code services, and
-the state of the devices the client ticked to be read.
+the state of the devices the client ticked to be read. Each change of a ticked
+lock or a read tick is pushed to the box as a `state` line, so the box need not poll.
 This file is the thin glue that gives those two modules HA's entity registry,
 states and services, and wires the entry's life to the link's.
 
@@ -34,10 +35,11 @@ from .link import Link, make_ssl_context
 
 @dataclass
 class Runtime:
-    """What a loaded entry keeps: its link, the ticks last seen, and the state listener."""
+    """What a loaded entry keeps: its link, the lock and read ticks last seen, and the state listener."""
 
     link: Link
     ticks: frozenset[str] = frozenset()
+    reads: frozenset[str] = frozenset()
     unsub: Callable[[], None] | None = field(default=None)
 
 
@@ -125,7 +127,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> boo
         return frozenset(entry.options.get(CONF_LOCKS, []))
 
     def reads() -> frozenset[str]:
-        # The box polls these with `state`; no state listener, so no line goes out on their change.
         return frozenset(entry.options.get(CONF_READS, []))
 
     def describe() -> dict:
@@ -133,6 +134,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> boo
             "ha_version": HA_VERSION,
             "version": VERSION,
             "ops": list(Handler.OPS),
+            "pushes": list(Handler.PUSHES),
             "time_zone": hass.config.time_zone,
             "locks": _locks(hass, ticked()),
         }
@@ -148,38 +150,51 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> boo
     def on_unauthorized() -> None:
         entry.async_start_reauth(hass)
 
+    handler = Handler(HassEnv(hass), ticked, reads)
     link = Link(
         entry.data[CONF_ADDRESS],
         secret=entry.data.get(CONF_SECRET) or None,
         key=entry.data.get(CONF_KEY) or None,
-        handler=Handler(HassEnv(hass), ticked, reads),
+        handler=handler,
         describe=describe,
         on_paired=on_paired,
         on_unauthorized=on_unauthorized,
         # Loading the CA store blocks, so it is built off the loop.
         ssl_context=await hass.async_add_executor_job(make_ssl_context),
     )
-    rt = Runtime(link=link, ticks=ticked())
+    rt = Runtime(link=link, ticks=ticked(), reads=reads())
     entry.runtime_data = rt
 
     @callback
     def on_state(event: Event[EventStateChangedData]) -> None:
-        entry.async_create_background_task(hass, link.notify_locks(), "chepe notify locks")
+        # The allow rule runs again here: a push carries only a ticked entity.
+        state = handler.pushed(event.data["entity_id"])
+        if state is not None:
+            entry.async_create_background_task(hass, link.notify_state(state), "chepe push state")
+        elif event.data.get("new_state") is None:
+            # Removed from HA: no state to push, so the box reads what is still shared.
+            entry.async_create_background_task(hass, link.notify_ticks(), "chepe notify ticks")
+        if event.data["entity_id"] in rt.ticks:
+            entry.async_create_background_task(hass, link.notify_locks(), "chepe notify locks")
 
     def retrack() -> None:
         if rt.unsub:
             rt.unsub()
             rt.unsub = None
-        ids = sorted(rt.ticks)
+        ids = sorted(rt.ticks | rt.reads)
         if ids:
             rt.unsub = async_track_state_change_event(hass, ids, on_state)
 
     async def options_changed(hass: HomeAssistant, entry: ChepeConfigEntry) -> None:
         # Any entry update lands here, the key save included; act only on new ticks.
-        if ticked() != rt.ticks:
-            rt.ticks = ticked()
-            retrack()
+        if ticked() == rt.ticks and reads() == rt.reads:
+            return
+        locks_changed = ticked() != rt.ticks
+        rt.ticks, rt.reads = ticked(), reads()
+        retrack()
+        if locks_changed:
             await link.notify_locks()
+        await link.notify_ticks()
 
     async def stop() -> None:
         if rt.unsub:

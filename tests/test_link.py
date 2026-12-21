@@ -301,9 +301,32 @@ class LinkTest(unittest.IsolatedAsyncioTestCase):
         got = await c.wait_line("locks")
         self.assertEqual([x["entity_id"] for x in got["locks"]], ["lock.front", "lock.back"])
 
+    async def test_a_state_line_and_a_ticks_line_on_change(self):
+        lk, ev = self.start(key="KEY-ONE")
+        c = await self.box.next_conn()
+        await c.wait_line("hello")
+        st = {"entity_id": "climate.living_room", "state": "off", "attributes": {"temperature": 24},
+              "last_changed": "2026-12-21T15:00:00+00:00", "last_updated": "2026-12-21T15:00:00+00:00"}
+        await lk.notify_state(st)
+        self.assertEqual(await c.wait_line("state"), {**st, "t": "state"})
+        await lk.notify_ticks()
+        self.assertEqual(await c.wait_line("ticks"), {"t": "ticks"})
+
+    async def test_a_state_too_large_is_not_pushed_and_the_link_stays(self):
+        lk, ev = self.start(key="KEY-ONE")
+        c = await self.box.next_conn()
+        await c.wait_line("hello")
+        await lk.notify_state({"entity_id": "sensor.big", "state": "x", "attributes": {"a": "y" * link.MAX_LINE}})
+        await lk.notify_ticks()
+        await c.wait_line("ticks")
+        self.assertEqual([ln["t"] for ln in c.lines if ln["t"] == "state"], [])
+        self.assertFalse(c.closed.is_set())
+
     async def test_notify_while_down_is_a_noop(self):
         lk, ev = make_link(self.address, key="KEY-ONE")
         await lk.notify_locks()
+        await lk.notify_state({"entity_id": "lock.front", "state": "locked"})
+        await lk.notify_ticks()
 
     async def test_401_stops_the_loop(self):
         self.box.script = [(401, "unknown key")]

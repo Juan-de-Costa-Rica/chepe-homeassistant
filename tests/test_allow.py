@@ -178,6 +178,18 @@ class HandlerTest(unittest.IsolatedAsyncioTestCase):
     async def test_ops_lists_readable(self):
         self.assertIn("readable", allow.Handler.OPS)
 
+    async def test_a_push_is_what_the_state_op_answers_for_a_ticked_entity_only(self):
+        self.reads.update({"climate.living_room", "media_player.tv", "sensor.gone"})
+        for entity in ("lock.front", "climate.living_room", "media_player.tv"):
+            self.assertEqual(self.h.pushed(entity), await self.h({"op": "state", "entity_id": entity}), entity)
+        self.assertNotIn("access_token", self.h.pushed("media_player.tv")["attributes"])
+        # Neither ticked nor a read tick, a read tick HA no longer knows, or no entity id: nothing goes out.
+        for entity in ("lock.back", "light.bulb", "sensor.gone", "Bad Id", None, 7):
+            self.assertIsNone(self.h.pushed(entity), entity)
+        self.reads.discard("climate.living_room")
+        self.assertIsNone(self.h.pushed("climate.living_room"), "an untick holds for pushes at once")
+        self.assertEqual(allow.Handler.PUSHES, ("state",))
+
     async def test_untick_takes_effect_at_once(self):
         self.ticked.discard("lock.front")
         await self.refused({"op": "state", "entity_id": "lock.front"})

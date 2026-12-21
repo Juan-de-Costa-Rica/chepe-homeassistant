@@ -227,6 +227,35 @@ class Link:
         except (OSError, ssl.SSLError):
             pass  # the connection is gone; the reader ends the session and the next hello says it all
 
+    async def notify_state(self, state: dict) -> None:
+        """Push one shared entity's new state to the box, as a `state` line.
+
+        `state` is what the `state` op answers for that entity (`entity_id`,
+        `state`, `attributes`, `last_changed`, `last_updated`); the caller has
+        already checked it is a ticked lock or a read tick. A no-op while not
+        connected: the box reads everything again after the next `hello`.
+        """
+        if not self._ready:
+            return
+        try:
+            await self._send({**state, "t": "state"})
+        except CallError:
+            _LOGGER.info("chepe link: a state of %s was too large to push", state.get("entity_id"))
+        except (OSError, ssl.SSLError):
+            pass
+
+    async def notify_ticks(self) -> None:
+        """Tell the box the client changed what is shared, with a `ticks` line: it reads it all again.
+
+        A no-op while not connected, like `notify_locks`.
+        """
+        if not self._ready:
+            return
+        try:
+            await self._send({"t": "ticks"})
+        except (OSError, ssl.SSLError):
+            pass
+
     async def _send(self, obj: dict) -> None:
         writer = self._writer
         if writer is None:
