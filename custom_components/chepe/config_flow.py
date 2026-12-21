@@ -1,7 +1,8 @@
 """Setup, options and reauth screens for the Chepe integration.
 
 The client pastes the pairing code the Desk showed, then ticks the locks the box
-may reach. The options flow changes the ticks later. When the box answers 401, HA
+may reach and, if they like, the devices of any kind the box may read but not
+change. The options flow changes both lists later. When the box answers 401, HA
 starts reauth and the client pastes a fresh code. The code is checked by its shape
 only: the box is not asked until the integration loads, because the code works
 once and the connect is what spends it.
@@ -18,12 +19,22 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .const import CONF_ADDRESS, CONF_CODE, CONF_KEY, CONF_LOCKS, CONF_SECRET, DOMAIN
+from .const import CONF_ADDRESS, CONF_CODE, CONF_KEY, CONF_LOCKS, CONF_READS, CONF_SECRET, DOMAIN
 from .link import Pairing, parse_pairing_code
 
 
 def _lock_picker() -> EntitySelector:
     return EntitySelector(EntitySelectorConfig(domain="lock", multiple=True))
+
+
+def _read_picker() -> EntitySelector:
+    return EntitySelector(EntitySelectorConfig(multiple=True))
+
+
+def _ticks_schema(locks: list[str] | None = None, reads: list[str] | None = None) -> vol.Schema:
+    """The two tick lists: locks (at least one) and devices to read (may be empty)."""
+    lock_key = vol.Required(CONF_LOCKS) if locks is None else vol.Required(CONF_LOCKS, default=locks)
+    return vol.Schema({lock_key: _lock_picker(), vol.Optional(CONF_READS, default=reads or []): _read_picker()})
 
 
 class ChepeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -58,11 +69,9 @@ class ChepeConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title="Chepe",
                     data={CONF_ADDRESS: self._pairing.address, CONF_SECRET: self._pairing.secret, CONF_KEY: ""},
-                    options={CONF_LOCKS: user_input[CONF_LOCKS]},
+                    options={CONF_LOCKS: user_input[CONF_LOCKS], CONF_READS: user_input.get(CONF_READS, [])},
                 )
-        return self.async_show_form(
-            step_id="locks", data_schema=vol.Schema({vol.Required(CONF_LOCKS): _lock_picker()}), errors=errors
-        )
+        return self.async_show_form(step_id="locks", data_schema=_ticks_schema(), errors=errors)
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()
@@ -91,7 +100,7 @@ class ChepeConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ChepeOptionsFlow(OptionsFlow):
-    """Change which locks the box may reach (HA's Configure button)."""
+    """Change which locks the box may reach and which devices it may read (HA's Configure button)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -99,10 +108,12 @@ class ChepeOptionsFlow(OptionsFlow):
             if not user_input[CONF_LOCKS]:
                 errors[CONF_LOCKS] = "no_locks"
             else:
-                return self.async_create_entry(data={CONF_LOCKS: user_input[CONF_LOCKS]})
-        current = self.config_entry.options.get(CONF_LOCKS, [])
+                return self.async_create_entry(
+                    data={CONF_LOCKS: user_input[CONF_LOCKS], CONF_READS: user_input.get(CONF_READS, [])}
+                )
+        opts = self.config_entry.options
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Required(CONF_LOCKS, default=current): _lock_picker()}),
+            data_schema=_ticks_schema(opts.get(CONF_LOCKS, []), opts.get(CONF_READS, [])),
             errors=errors,
         )

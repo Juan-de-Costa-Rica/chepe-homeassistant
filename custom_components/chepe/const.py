@@ -5,7 +5,7 @@ DOMAIN = "chepe"
 
 #: This build's version; keep equal to `manifest.json`. Sent in `hello`, so the box
 #: knows what an integration that stays installed for months can do.
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 #: Config entry data: the link's https address, from the pairing code.
 CONF_ADDRESS = "address"
@@ -17,5 +17,7 @@ CONF_KEY = "key"
 CONF_HOUSE = "house"
 #: Config entry options: the lock entity ids the client ticked.
 CONF_LOCKS = "locks"
+#: Config entry options: the entity ids of any kind the client ticked to be read, never changed.
+CONF_READS = "reads"
 #: Config flow field: the pairing code the client pastes.
 CONF_CODE = "code"

@@ -7,9 +7,9 @@
         "data": { "code": "Pairing code" }
       },
       "locks": {
-        "title": "Choose your locks",
-        "description": "Tick the locks Chepe may set door codes on. It cannot lock, unlock or touch anything else.",
-        "data": { "locks": "Locks" }
+        "title": "Choose your locks and devices",
+        "description": "Tick the locks Chepe may set door codes on. It cannot lock or unlock them. You may also tick devices Chepe may read but never change, such as an AC or lights, so it can tell you when one is left on after a guest leaves.",
+        "data": { "locks": "Locks", "reads": "Devices Chepe may read, not change" }
       },
       "reauth_confirm": {
         "title": "Connect to Chepe again",
@@ -29,8 +29,9 @@
   "options": {
     "step": {
       "init": {
-        "title": "Locks Chepe may use",
-        "data": { "locks": "Locks" }
+        "title": "Locks and devices Chepe may use",
+        "description": "Chepe sets door codes on the locks. It reads the devices and never changes them.",
+        "data": { "locks": "Locks", "reads": "Devices Chepe may read, not change" }
       }
     },
     "error": { "no_locks": "Tick at least one lock." }

@@ -7,7 +7,7 @@ import link
 
 
 class FakeEnv:
-    """A tiny Home Assistant: two locks of one brand, one of another, one sensor."""
+    """A tiny Home Assistant: two locks of one brand, one of another, an AC, a bulb and a TV."""
 
     time_zone = "America/Costa_Rica"
 
@@ -18,6 +18,16 @@ class FakeEnv:
             "lock.zw": "zwave_js",
         }
         self.states = {e: {"entity_id": e, "state": "locked", "attributes": {}, "last_changed": "x"} for e in self.platforms}
+        self.platforms.update({"climate.living_room": "demo", "light.bulb": "demo", "media_player.tv": "demo"})
+        self.states["climate.living_room"] = {"entity_id": "climate.living_room", "state": "cool",
+                                              "attributes": {"friendly_name": "Living room AC", "temperature": 24},
+                                              "last_changed": "x"}
+        # light.bulb has a registry entry and no state: HA knows it and has not loaded it.
+        self.states["media_player.tv"] = {"entity_id": "media_player.tv", "state": "off",
+                                          "attributes": {"friendly_name": "TV", "entity_picture": "/api/x?token=t",
+                                                         "entity_picture_local": "/api/y?token=t",
+                                                         "access_token": "t", "volume": float("nan"),
+                                                         "sources": {("a", 1): float("inf")}}, "last_changed": "x"}
         self.calls = []
 
     def platform(self, entity_id):
@@ -44,7 +54,8 @@ class HandlerTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.env = FakeEnv()
         self.ticked = {"lock.front", "lock.zw"}
-        self.h = allow.Handler(self.env, lambda: self.ticked)
+        self.reads = set()
+        self.h = allow.Handler(self.env, lambda: self.ticked, lambda: self.reads)
 
     async def refused(self, msg, why="not allowed"):
         with self.assertRaises(link.CallError) as cm:
@@ -125,6 +136,47 @@ class HandlerTest(unittest.IsolatedAsyncioTestCase):
             {"op": "add_code", "integration": "schlage", "service": "add_code", "entity_id": "lock.front", "name": "g", "code": "1", **WINDOW},
             "offline",
         )
+
+    async def test_readable_lists_the_read_ticks_ha_knows(self):
+        self.reads.update({"climate.living_room", "light.bulb", "media_player.tv", "sensor.gone", "Bad Id"})
+        got = await self.h({"op": "readable"})
+        self.assertEqual(
+            got,
+            [
+                {"entity_id": "climate.living_room", "name": "Living room AC", "domain": "climate",
+                 "device_id": "dev-climate.living_room", "state": "cool"},
+                {"entity_id": "light.bulb", "name": "light.bulb", "domain": "light", "device_id": "dev-light.bulb",
+                 "state": "unavailable"},
+                {"entity_id": "media_player.tv", "name": "TV", "domain": "media_player", "device_id": "dev-media_player.tv",
+                 "state": "off"},
+            ],
+        )
+        self.reads.clear()
+        self.assertEqual(await self.h({"op": "readable"}), [])
+
+    async def test_state_of_a_read_tick_has_no_picture_token(self):
+        self.reads.update({"climate.living_room", "media_player.tv", "sensor.gone"})
+        st = await self.h({"op": "state", "entity_id": "climate.living_room"})
+        self.assertEqual((st["state"], st["attributes"]["temperature"]), ("cool", 24))
+        tv = await self.h({"op": "state", "entity_id": "media_player.tv"})
+        self.assertEqual(tv["attributes"], {"friendly_name": "TV", "volume": None, "sources": {"('a', 1)": None}})
+        self.assertIn("access_token", self.env.states["media_player.tv"]["attributes"], "the read must not change HA's state")
+        await self.refused({"op": "state", "entity_id": "sensor.gone"}, "unknown device")
+
+    async def test_a_read_tick_is_only_read(self):
+        self.reads.update({"climate.living_room", "lock.back"})
+        await self.refused({"op": "state", "entity_id": "light.bulb"})  # not ticked at all
+        await self.refused({"op": "device_id", "entity_id": "climate.living_room"})
+        await self.refused({"op": "battery", "entity_id": "lock.back"})
+        base = {"name": "g", "code": "1", **WINDOW}
+        await self.refused({"op": "add_code", "integration": "schlage", "service": "add_code", "entity_id": "lock.back", **base})
+        await self.refused({"op": "get_codes", "integration": "demo", "service": "get_codes", "entity_id": "climate.living_room"})
+        # A lock ticked only to be read gives its state word, as any read tick does.
+        st = await self.h({"op": "state", "entity_id": "lock.back"})
+        self.assertEqual(st["state"], "locked")
+
+    async def test_ops_lists_readable(self):
+        self.assertIn("readable", allow.Handler.OPS)
 
     async def test_untick_takes_effect_at_once(self):
         self.ticked.discard("lock.front")

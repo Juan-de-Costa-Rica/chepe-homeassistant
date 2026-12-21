@@ -1,10 +1,11 @@
-"""The Chepe integration: lets a client's box set door codes through this Home Assistant.
+"""The Chepe integration: lets a client's box set door codes and read shared devices through this Home Assistant.
 
 The box cannot reach a client's Home Assistant (HA) from outside, so this
 integration dials out to the box and keeps one connection open (`link.py`). The
-box then asks it, over that connection, for the seven lock operations of
+box then asks it, over that connection, for the operations of
 `modules/device-homeassistant/LINK.md` §3a. `allow.py` decides what is allowed:
-only the locks the client ticked, only their own integration's code services.
+only the locks the client ticked, only their own integration's code services, and
+the state of the devices the client ticked to be read.
 This file is the thin glue that gives those two modules HA's entity registry,
 states and services, and wires the entry's life to the link's.
 
@@ -26,7 +27,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .allow import Handler
-from .const import CONF_ADDRESS, CONF_HOUSE, CONF_KEY, CONF_LOCKS, CONF_SECRET, VERSION
+from .const import CONF_ADDRESS, CONF_HOUSE, CONF_KEY, CONF_LOCKS, CONF_READS, CONF_SECRET, VERSION
 from .link import Link, make_ssl_context
 
 
@@ -123,6 +124,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> boo
     def ticked() -> frozenset[str]:
         return frozenset(entry.options.get(CONF_LOCKS, []))
 
+    def reads() -> frozenset[str]:
+        # The box polls these with `state`; no state listener, so no line goes out on their change.
+        return frozenset(entry.options.get(CONF_READS, []))
+
     def describe() -> dict:
         return {
             "ha_version": HA_VERSION,
@@ -147,7 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> boo
         entry.data[CONF_ADDRESS],
         secret=entry.data.get(CONF_SECRET) or None,
         key=entry.data.get(CONF_KEY) or None,
-        handler=Handler(HassEnv(hass), ticked),
+        handler=Handler(HassEnv(hass), ticked, reads),
         describe=describe,
         on_paired=on_paired,
         on_unauthorized=on_unauthorized,

@@ -1,22 +1,26 @@
-"""The integration's allow list and the seven operations, with no Home Assistant in it.
+"""The integration's allow list and its operations, with no Home Assistant in it.
 
 The box sends `call` lines (`LINK.md` §3a). This module decides, by code, what the
 client's Home Assistant (HA) may do for them, and does it through a small `Env`
 that the glue in `__init__.py` fills from HA. Nothing here trusts the box:
 
-- every `entity_id` must be a lock the client ticked;
+- every `entity_id` must be a lock the client ticked, except that `state` also
+  answers for a device the client ticked to be read, and `readable` lists those;
 - a service call runs only in that lock's own integration domain (its entity
   registry `platform`), and only for a service whose name contains `code`, so
-  `lock.unlock` and every other device stay out of reach;
+  `lock.unlock` and every other device stay out of reach, and a device ticked to
+  be read is never changed;
 - the service data is built here from named arguments, never passed through;
 - `config` answers the time zone only, and `battery` the percent of the ticked
   lock's own battery sensor only. No templates, no other reads.
 
 Example::
 
-    handler = Handler(env, ticked=lambda: {"lock.front_door"})
+    handler = Handler(env, ticked=lambda: {"lock.front_door"}, reads=lambda: {"climate.living_room"})
     await handler({"op": "state", "entity_id": "lock.front_door"})
     # -> {"entity_id": "lock.front_door", "state": "locked", ...}
+    await handler({"op": "readable"})
+    # -> [{"entity_id": "climate.living_room", "name": "Living room AC", "domain": "climate", ...}]
     await handler({"op": "add_code", "integration": "schlage", "service": "unlock", ...})
     # -> raises CallError("not allowed")
 
@@ -29,6 +33,7 @@ Example::
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 from typing import Any, Callable, Iterable, Protocol
@@ -40,6 +45,10 @@ except ImportError:  # loaded on its own by the tests, beside link.py
 
 _ENTITY_RE = re.compile(r"^lock\.[a-z0-9_]{1,64}$")
 _NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+_ANY_ENTITY_RE = re.compile(r"^[a-z0-9_]{1,64}\.[a-z0-9_]{1,255}$")
+# Attributes that carry a token to fetch a picture or a stream from HA: a device
+# ticked to be read gives its state, not a way into HA.
+_HIDDEN_ATTRS = frozenset({"access_token", "entity_picture", "entity_picture_local"})
 
 
 class Env(Protocol):
@@ -66,22 +75,27 @@ class Env(Protocol):
 class Handler:
     """Answers `call` messages: the allow list, then the operation.
 
-    Inputs: `env` (see `Env`) and `ticked`, a function that returns the entity ids
-    the client has ticked right now, read on every call so a change in HA's
-    Configure holds at once.
+    Inputs: `env` (see `Env`); `ticked`, a function that returns the lock entity
+    ids the client has ticked right now; and `reads`, the same for the devices of
+    any kind ticked to be read and never changed. Both are read on every call, so
+    a change in HA's Configure holds at once.
 
     Calling the handler with a `call` message returns the `result`, or raises
-    `CallError` with one plain line (`not allowed`, `unknown lock`, `offline`).
+    `CallError` with one plain line (`not allowed`, `unknown lock`, `unknown
+    device`, `offline`).
     Any other error HA raises passes on with HA's own message.
     """
 
     #: Every op this build serves, sent in `hello` (`LINK.md` §3). A new op is added
     #: here and in `__call__` together; the box asks a house only for listed ops.
-    OPS = ("config", "entities", "device_id", "state", "battery", "get_codes", "add_code", "delete_code")
+    OPS = ("config", "entities", "device_id", "state", "battery", "get_codes", "add_code", "delete_code", "readable")
 
-    def __init__(self, env: Env, ticked: Callable[[], Iterable[str]]) -> None:
+    def __init__(
+        self, env: Env, ticked: Callable[[], Iterable[str]], reads: Callable[[], Iterable[str]] = lambda: ()
+    ) -> None:
         self._env = env
         self._ticked = ticked
+        self._reads = reads
 
     async def __call__(self, msg: dict) -> Any:
         op = msg.get("op")
@@ -90,6 +104,10 @@ class Handler:
         if op == "entities":
             integration = _name(msg.get("integration"))
             return [e for e in sorted(self._ticked()) if self._env.platform(e) == integration]
+        if op == "readable":
+            return self._readable()
+        if op == "state" and self._is_read(msg.get("entity_id")):
+            return self._read_state(msg["entity_id"])
         entity = self._lock(msg.get("entity_id"))
         if op == "device_id":
             return self._env.device_id(entity) or ""
@@ -115,6 +133,44 @@ class Handler:
             return await self._service(msg, entity, data, False)
         raise CallError("not allowed")
 
+    def _is_read(self, entity: Any) -> bool:
+        """True for a device ticked to be read that is not also a ticked lock."""
+        return (
+            isinstance(entity, str)
+            and bool(_ANY_ENTITY_RE.match(entity))
+            and entity not in set(self._ticked())
+            and entity in set(self._reads())
+        )
+
+    def _read_state(self, entity: str) -> dict:
+        """The state of a device ticked to be read, without its picture or stream token."""
+        st = self._env.state(entity)
+        if st is None:
+            raise CallError("unknown device")
+        attrs = {str(k): _plain(v) for k, v in (st.get("attributes") or {}).items() if k not in _HIDDEN_ATTRS}
+        return {**st, "attributes": attrs}
+
+    def _readable(self) -> list[dict]:
+        """Each device ticked to be read that HA still knows, with its name, device and state word."""
+        out = []
+        for entity in sorted(set(self._reads())):
+            if not _ANY_ENTITY_RE.match(entity):
+                continue
+            st = self._env.state(entity)
+            if st is None and self._env.platform(entity) is None:
+                continue
+            name = ((st or {}).get("attributes") or {}).get("friendly_name")
+            out.append(
+                {
+                    "entity_id": entity,
+                    "name": name if isinstance(name, str) and name.strip() else entity,
+                    "domain": entity.split(".", 1)[0],
+                    "device_id": self._env.device_id(entity) or "",
+                    "state": st.get("state") if st else "unavailable",
+                }
+            )
+        return out
+
     def _lock(self, entity: Any) -> str:
         """The entity id when it is a ticked lock HA knows; else the plain refusal."""
         if not isinstance(entity, str) or not _ENTITY_RE.match(entity) or entity not in set(self._ticked()):
@@ -131,6 +187,21 @@ class Handler:
         if state is None or state.get("state") == "unavailable":
             raise CallError("offline")
         return await self._env.call_service(domain, service, data, want_answer)
+
+
+def _plain(value: Any) -> Any:
+    """A value the box's JSON reader takes: NaN and infinity become None, keys strings.
+
+    Any device's attributes may hold them; one bare NaN on the line would make the
+    box drop the whole reply. Other odd values go out as text (`link.py` `default=str`).
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_plain(v) for v in value]
+    return value
 
 
 def _name(value: Any) -> str:
