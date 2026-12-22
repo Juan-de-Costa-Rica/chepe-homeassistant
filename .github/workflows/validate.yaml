@@ -1,0 +1,22 @@
+# The Marketplace catalogue's HACS check, as its validation page gives it; a request to the
+# catalogue links one passing run of it. Runs on GitHub only, never on the box.
+
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  validate-hacs:
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: HACS validation
+        uses: "hacs/action@main"
+        with:
+          category: "integration"

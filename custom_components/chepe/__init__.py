@@ -8,11 +8,12 @@ only the locks the client ticked, only their own integration's code services, an
 the state of the devices the client ticked to be read. Each change of a ticked
 lock or a read tick is pushed to the box as a `state` line, so the box need not poll.
 This file is the thin glue that gives those two modules HA's entity registry,
-states and services, and wires the entry's life to the link's.
+states and services, wires the entry's life to the link's, and moves an entry
+saved by 0.4.0 to the devices of 0.5.0 (`async_migrate_entry`).
 
-Status: written against HA's documented APIs and never run in a real HA. The wire
-and the allow list are tested without HA (`integration/tests`); this file and
-`config_flow.py` are not.
+Status: the wire, the allow list and `share.py` are tested without HA
+(`integration/tests`); this file and `config_flow.py` run against HA 2026.12.2's
+own registries and flow manager in `tests/test_ha.py`, never in a real HA.
 """
 
 from __future__ import annotations
@@ -28,9 +29,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .allow import Handler
-from .const import CONF_ADDRESS, CONF_HOUSE, CONF_KEY, CONF_LOCKS, CONF_READS, CONF_SECRET, VERSION
+from .const import CONF_ADDRESS, CONF_DEVICES, CONF_HOUSE, CONF_KEY, CONF_LOCKS, CONF_READS, CONF_SECRET, VERSION
 from .link import Link, make_ssl_context
-
+from .registry import about, device_of
+from .share import migrate
 
 
 @dataclass
@@ -93,6 +95,9 @@ class HassEnv:
             return pct if pct is not None and math.isfinite(pct) else None
         return None
 
+    def about(self, entity_id: str) -> dict | None:
+        return about(self._hass, entity_id)
+
     async def call_service(self, domain: str, service: str, data: dict, return_response: bool) -> Any:
         return await self._hass.services.async_call(
             domain, service, data, blocking=True, return_response=return_response
@@ -118,6 +123,23 @@ def _locks(hass: HomeAssistant, ticked: frozenset[str]) -> list[dict]:
             }
         )
     return out
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> bool:
+    """Move an entry saved by an older version; False for a newer major version, which HA then does not load.
+
+    1.1 (0.4.0) to 1.2: the read entity ids gain their devices, so Configure shows
+    the devices. The read entity ids stay as they are, so the box keeps reading the
+    same entities and needs no step from the client.
+    """
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        devices, _ = migrate(entry.options.get(CONF_READS, []), lambda e: device_of(hass, e))
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_DEVICES: devices}, minor_version=2
+        )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ChepeConfigEntry) -> bool:

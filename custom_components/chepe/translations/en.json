@@ -4,17 +4,27 @@
       "user": {
         "title": "Connect to Chepe",
         "description": "Paste the pairing code from your Chepe Desk. It starts with chepe1: and works once, for 15 minutes.",
-        "data": { "code": "Pairing code" }
+        "data": {
+          "code": "Pairing code"
+        }
       },
       "locks": {
         "title": "Choose your locks and devices",
-        "description": "Tick the locks Chepe may set door codes on. It cannot lock or unlock them. You may also tick devices Chepe may read but never change, such as an AC or lights, so it can tell you when one is left on after a guest leaves.",
-        "data": { "locks": "Locks", "reads": "Devices Chepe may read, not change" }
+        "description": "Tick the locks Chepe may set door codes on. It cannot lock or unlock them. You may also pick devices Chepe may read but never change, such as an AC, a light or a TV, so it can tell you when one is left on after a guest leaves.",
+        "data": {
+          "locks": "Locks",
+          "devices": "Devices Chepe may read, not change"
+        },
+        "data_description": {
+          "devices": "Chepe reads the main part of each device: an AC's setting, a light's on or off, a TV's power."
+        }
       },
       "reauth_confirm": {
         "title": "Connect to Chepe again",
-        "description": "Chepe no longer knows this Home Assistant. Press Connect your Home Assistant on your Desk and paste the new pairing code.",
-        "data": { "code": "Pairing code" }
+        "description": "Chepe no longer knows this Home Assistant. On your Desk, open Settings, then Home Assistant, press Link Home Assistant, and paste the new pairing code here.",
+        "data": {
+          "code": "Pairing code"
+        }
       }
     },
     "error": {
@@ -24,16 +34,27 @@
     "abort": {
       "already_configured": "This Home Assistant is already connected to that Chepe link.",
       "reauth_successful": "Connected again."
+    },
+    "create_entry": {
+      "shared": "{summary}"
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Locks and devices Chepe may use",
-        "description": "Chepe sets door codes on the locks. It reads the devices and never changes them.",
-        "data": { "locks": "Locks", "reads": "Devices Chepe may read, not change" }
+        "description": "Chepe sets door codes on the locks. It reads the devices and never changes them. After you save, a notification says what Chepe reads.",
+        "data": {
+          "locks": "Locks",
+          "devices": "Devices Chepe may read, not change"
+        },
+        "data_description": {
+          "devices": "Chepe reads the main part of each device: an AC's setting, a light's on or off, a TV's power."
+        }
       }
     },
-    "error": { "no_locks": "Tick at least one lock." }
+    "error": {
+      "no_locks": "Tick at least one lock."
+    }
   }
 }

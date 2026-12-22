@@ -12,7 +12,9 @@ that the glue in `__init__.py` fills from HA. Nothing here trusts the box:
   be read is never changed;
 - the service data is built here from named arguments, never passed through;
 - `config` answers the time zone only, and `battery` the percent of the ticked
-  lock's own battery sensor only. No templates, no other reads.
+  lock's own battery sensor only. No templates, no other reads;
+- `readable` and each `state` carry the device's name (the owner's own first),
+  whether the owner gave it, and its area's name.
 
 Example::
 
@@ -20,7 +22,8 @@ Example::
     await handler({"op": "state", "entity_id": "lock.front_door"})
     # -> {"entity_id": "lock.front_door", "state": "locked", ...}
     await handler({"op": "readable"})
-    # -> [{"entity_id": "climate.living_room", "name": "Living room AC", "domain": "climate", ...}]
+    # -> [{"entity_id": "climate.living_room", "name": "Living room AC", "owner_named": False,
+    #      "area": "Living room", "domain": "climate", ...}]
     await handler({"op": "add_code", "integration": "schlage", "service": "unlock", ...})
     # -> raises CallError("not allowed")
 
@@ -67,6 +70,9 @@ class Env(Protocol):
 
     def battery(self, entity_id: str) -> float | None:
         """The percent of the battery sensor on the lock's own device, or None when it has none or it reads no number."""
+
+    def about(self, entity_id: str) -> dict | None:
+        """`{name, owner_named, area}` of the entity, by `share.display_name` and its area's name ("" for none); None when HA does not know it."""
 
     async def call_service(self, domain: str, service: str, data: dict, return_response: bool) -> Any:
         """Run a service and wait for it; with `return_response`, return its answer."""
@@ -116,7 +122,7 @@ class Handler:
         if op == "device_id":
             return self._env.device_id(entity) or ""
         if op == "state":
-            return self._env.state(entity)
+            return self._named(entity, self._env.state(entity))
         if op == "battery":
             return {"percent": self._env.battery(entity)}
         if op == "get_codes":
@@ -146,6 +152,7 @@ class Handler:
 
         >>> class E:
         ...     def state(self, e): return {"entity_id": e, "state": "off", "attributes": {}}
+        ...     def about(self, e): return None
         >>> Handler(E(), lambda: set(), lambda: {"climate.ac"}).pushed("climate.ac")["state"]
         'off'
         >>> Handler(E(), lambda: set(), lambda: set()).pushed("climate.ac") is None
@@ -157,8 +164,14 @@ class Handler:
             except CallError:
                 return None
         if isinstance(entity, str) and _ENTITY_RE.match(entity) and entity in set(self._ticked()):
-            return self._env.state(entity)
+            return self._named(entity, self._env.state(entity))
         return None
+
+    def _named(self, entity: str, st: dict | None) -> dict | None:
+        """The state body with the device's `name`, `owner_named` and `area` beside HA's fields (0.5.0 on)."""
+        if st is None:
+            return None
+        return {**st, **_names(self._env.about(entity), entity)}
 
     def _is_read(self, entity: Any) -> bool:
         """True for a device ticked to be read that is not also a ticked lock."""
@@ -175,7 +188,7 @@ class Handler:
         if st is None:
             raise CallError("unknown device")
         attrs = {str(k): _plain(v) for k, v in (st.get("attributes") or {}).items() if k not in _HIDDEN_ATTRS}
-        return {**st, "attributes": attrs}
+        return self._named(entity, {**st, "attributes": attrs})
 
     def _readable(self) -> list[dict]:
         """Each device ticked to be read that HA still knows, with its name, device and state word."""
@@ -186,11 +199,14 @@ class Handler:
             st = self._env.state(entity)
             if st is None and self._env.platform(entity) is None:
                 continue
-            name = ((st or {}).get("attributes") or {}).get("friendly_name")
+            about = self._env.about(entity)
+            if about is None:
+                friendly = ((st or {}).get("attributes") or {}).get("friendly_name")
+                about = {"name": friendly}
             out.append(
                 {
                     "entity_id": entity,
-                    "name": name if isinstance(name, str) and name.strip() else entity,
+                    **_names(about, entity),
                     "domain": entity.split(".", 1)[0],
                     "device_id": self._env.device_id(entity) or "",
                     "state": st.get("state") if st else "unavailable",
@@ -214,6 +230,17 @@ class Handler:
         if state is None or state.get("state") == "unavailable":
             raise CallError("offline")
         return await self._env.call_service(domain, service, data, want_answer)
+
+
+def _names(about: dict | None, entity: str) -> dict:
+    """`name`, `owner_named` and `area` from an `Env.about` answer, each of a safe type."""
+    about = about or {}
+    name, area = about.get("name"), about.get("area")
+    return {
+        "name": name.strip() if isinstance(name, str) and name.strip() else entity,
+        "owner_named": about.get("owner_named") is True,
+        "area": area.strip() if isinstance(area, str) else "",
+    }
 
 
 def _plain(value: Any) -> Any:

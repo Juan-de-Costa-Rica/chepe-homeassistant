@@ -1,0 +1,17 @@
+# Home Assistant's hassfest check of the manifest, translations and config flow, as the
+# Marketplace's validation page gives it; a request to the catalogue links one passing run.
+
+name: Validate with hassfest
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+
+jobs:
+  validate:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@v4"
+      - uses: "home-assistant/actions/hassfest@master"

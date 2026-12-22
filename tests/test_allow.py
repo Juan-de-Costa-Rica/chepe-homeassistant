@@ -39,6 +39,15 @@ class FakeEnv:
     def state(self, entity_id):
         return self.states.get(entity_id)
 
+    def about(self, entity_id):
+        # The AC carries the owner's own name; the TV has nothing to say, as an Env that knows no names.
+        return {
+            "lock.front": {"name": "Front door", "owner_named": False, "area": "Entry"},
+            "lock.back": {"name": "Back door", "owner_named": False, "area": ""},
+            "climate.living_room": {"name": "Big AC", "owner_named": True, "area": "Living room"},
+            "light.bulb": {"name": " Bulb ", "area": None},
+        }.get(entity_id)
+
     def battery(self, entity_id):
         return 62.0 if entity_id == "lock.front" else None
 
@@ -143,12 +152,12 @@ class HandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             got,
             [
-                {"entity_id": "climate.living_room", "name": "Living room AC", "domain": "climate",
-                 "device_id": "dev-climate.living_room", "state": "cool"},
-                {"entity_id": "light.bulb", "name": "light.bulb", "domain": "light", "device_id": "dev-light.bulb",
-                 "state": "unavailable"},
-                {"entity_id": "media_player.tv", "name": "TV", "domain": "media_player", "device_id": "dev-media_player.tv",
-                 "state": "off"},
+                {"entity_id": "climate.living_room", "name": "Big AC", "owner_named": True, "area": "Living room",
+                 "domain": "climate", "device_id": "dev-climate.living_room", "state": "cool"},
+                {"entity_id": "light.bulb", "name": "Bulb", "owner_named": False, "area": "", "domain": "light",
+                 "device_id": "dev-light.bulb", "state": "unavailable"},
+                {"entity_id": "media_player.tv", "name": "TV", "owner_named": False, "area": "",
+                 "domain": "media_player", "device_id": "dev-media_player.tv", "state": "off"},
             ],
         )
         self.reads.clear()
@@ -162,6 +171,16 @@ class HandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tv["attributes"], {"friendly_name": "TV", "volume": None, "sources": {"('a', 1)": None}})
         self.assertIn("access_token", self.env.states["media_player.tv"]["attributes"], "the read must not change HA's state")
         await self.refused({"op": "state", "entity_id": "sensor.gone"}, "unknown device")
+
+    async def test_a_state_carries_the_name_and_the_area(self):
+        self.reads.update({"climate.living_room", "media_player.tv"})
+        st = await self.h({"op": "state", "entity_id": "climate.living_room"})
+        self.assertEqual((st["name"], st["owner_named"], st["area"]), ("Big AC", True, "Living room"))
+        lock = await self.h({"op": "state", "entity_id": "lock.front"})
+        self.assertEqual((lock["name"], lock["owner_named"], lock["area"], lock["state"]), ("Front door", False, "Entry", "locked"))
+        tv = await self.h({"op": "state", "entity_id": "media_player.tv"})
+        self.assertEqual((tv["name"], tv["owner_named"], tv["area"]), ("media_player.tv", False, ""))
+        self.assertNotIn("name", self.env.states["lock.front"], "the read must not change HA's state")
 
     async def test_a_read_tick_is_only_read(self):
         self.reads.update({"climate.living_room", "lock.back"})
